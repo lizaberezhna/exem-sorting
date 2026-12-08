@@ -220,6 +220,25 @@
             margin-top: 6px;
         }
 
+        [hidden] { display: none !important; }
+        #ar-hint {
+            position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+            max-width: min(90vw, 420px); text-align: center; z-index: 101;
+            background: rgba(0,0,0,.78); border-radius: 12px; padding: 10px 14px;
+            font-size: 13px; pointer-events: none;
+        }
+        body.ar-active { background: transparent; }
+        body.ar-active #three-canvas { visibility: hidden; }
+        body.ar-active .info-panel, body.ar-active .gesture-guide,
+        body.ar-active .hand-status, body.ar-active .current-gesture,
+        body.ar-active .results-panel, body.ar-active .ml-panel { display: none; }
+        body.ar-active .stats-panel { top: 8px; right: 8px; min-width: 0; padding: 8px; font-size: 10px; }
+        body.ar-active .status-bar { display: none; }
+        body.ar-active.ar-placed .status-bar { display: block; top: 42px; bottom: auto; left: 8px; transform: none; max-width: 53vw; white-space: normal; font-size: 11px; padding: 7px; }
+        body.ar-active.ar-placed #ar-hint { top: 8px; left: 8px; transform: none; font-size: 11px; padding: 6px; }
+        body.ar-active .controls { bottom: 8px; left: 8px; right: 8px; padding: 6px; gap: 4px; }
+        body.ar-active .controls button, body.ar-active .controls select { font-size: 11px; padding: 7px; }
+        body.ar-active #ar-hint { top: 36%; }
         @keyframes pulse {
             0%, 100% { opacity: 1; }
             50% { opacity: 0.45; }
@@ -304,12 +323,15 @@
 
     <div class="status-bar" id="status"> Запуск програми...</div>
 
+    <div id="ar-hint" hidden role="status"></div>
     <div class="controls">
         <select id="array-mode" aria-label="Тип масиву"><option value="random">Випадковий</option><option value="almostSorted">Майже впорядкований</option><option value="manyDuplicates">Багато дублікатів</option></select>
         <select id="array-size" aria-label="Розмір масиву"><option>5</option><option selected>9</option><option>11</option><option>13</option></select>
         <button id="btn-generate">Новий масив</button>
         <button id="btn-reset">Початковий масив</button>
         <button id="btn-ar" class="btn-webxr" disabled>AR</button>
+        <button id="btn-place" class="btn-webxr" hidden disabled>Розмістити</button>
+        <button id="btn-relocate" class="btn-webxr" hidden>Інша поверхня</button>
         <button id="btn-vr" class="btn-webxr" disabled>VR</button>
         <button id="btn-ml" class="btn-ml">Auto-ML</button>
         <button id="btn-bubble">Bubble</button>

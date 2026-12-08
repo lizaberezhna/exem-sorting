@@ -42,9 +42,203 @@ renderer.xr.enabled = true;
 
 document.body.appendChild(renderer.domElement);
 
-// Both immersive modes use the WebXR local reference space.
-// AR places the blocks in front of the initial viewer position, not on a detected surface.
+// AR uses a real-world hit pose in the same local reference space as Three.js.
+// The group is never parented to the camera: sorting only changes its children.
 let activeXRMode = null;
+const blockRoot = new THREE.Group();
+scene.add(blockRoot);
+const AR_SCALE = 0.12;
+const AR_SPACING = 0.72 * AR_SCALE;
+const ar = { session: null, source: null, placed: false, pending: false,
+    generation: 0, anchor: null, referenceSpace: null, resetHandler: null };
+const reticle = new THREE.Group();
+const ring = new THREE.Mesh(new THREE.RingGeometry(0.075, 0.09, 40),
+    new THREE.MeshBasicMaterial({color: 0x46ffb0, side: THREE.DoubleSide}));
+ring.rotation.x = -Math.PI / 2;
+ring.position.y = 0.002;
+reticle.add(ring);
+const footprint = new THREE.LineLoop(new THREE.BufferGeometry(),
+    new THREE.LineBasicMaterial({color: 0x46ffb0}));
+reticle.add(footprint);
+reticle.visible = false;
+scene.add(reticle);
+const up = new THREE.Vector3(0, 1, 0);
+const surfaceMatrix = new THREE.Matrix4();
+const placementButton = document.getElementById('btn-place');
+const moveButton = document.getElementById('btn-relocate');
+const arHint = document.getElementById('ar-hint');
+function setARHint(text) { arHint.textContent = text; }
+function refreshARControls() {
+    const scanning = activeXRMode === 'immersive-ar' && !ar.placed;
+    placementButton.hidden = !scanning;
+    placementButton.disabled = !reticle.visible || ar.pending || sortingBusy;
+    moveButton.hidden = activeXRMode !== 'immersive-ar' || !ar.placed;
+    moveButton.disabled = sortingBusy || !!xrSelected || !!xrHandSelected;
+    arHint.hidden = activeXRMode !== 'immersive-ar';
+    document.body.classList.toggle('ar-placed', activeXRMode === 'immersive-ar' && ar.placed);
+}
+function clearAnchor() {
+    if (ar.anchor) { try { ar.anchor.delete(); } catch (_) {} }
+    ar.anchor = null;
+}
+function resetARPlacement() {
+    ar.generation++;
+    clearAnchor();
+    ar.placed = false;
+    ar.pending = false;
+    reticle.visible = false;
+    blockRoot.visible = false;
+    setARHint('Повільно наведіть камеру на стіл або підлогу.');
+    refreshARControls();
+}
+function requestPlacement() {
+    if (activeXRMode !== 'immersive-ar' || ar.placed || sortingBusy) return;
+    if (!reticle.visible) {
+        setARHint('Спочатку знайдіть горизонтальну поверхню.');
+        return;
+    }
+    ar.pending = true;
+    refreshARControls();
+}
+function onARSelect() { if (!ar.placed) requestPlacement(); }
+function cleanupAR() {
+    ar.generation++;
+    clearAnchor();
+    if (ar.source) { try { ar.source.cancel(); } catch (_) {} }
+    if (ar.session) ar.session.removeEventListener('select', onARSelect);
+    if (ar.referenceSpace && ar.resetHandler) ar.referenceSpace.removeEventListener('reset', ar.resetHandler);
+    Object.assign(ar, {session:null, source:null, placed:false, pending:false, referenceSpace:null, resetHandler:null});
+    reticle.visible = false;
+    blockRoot.position.set(0, 0, 0);
+    blockRoot.quaternion.identity();
+    blockRoot.visible = true;
+    refreshARControls();
+}
+async function setupARSurface(session) {
+    ar.session = session;
+    session.addEventListener('select', onARSelect);
+    ar.referenceSpace = renderer.xr.getReferenceSpace();
+    ar.resetHandler = () => {
+        // A discontinuous tracking reset invalidates an unanchored world pose.
+        if (ar.placed && !ar.anchor) {
+            isAnimating = false;
+            xrHandSelected = xrSelected = xrSelectedController = activeHand = null;
+            xrHandWasPinching = false;
+            resetARPlacement();
+            renderBlocks(currentArray);
+        }
+    };
+    ar.referenceSpace?.addEventListener('reset', ar.resetHandler);
+    try {
+        const viewer = await session.requestReferenceSpace('viewer');
+        const source = await session.requestHitTestSource({space: viewer});
+        if (ar.session !== session) { try { source.cancel(); } catch (_) {} return; }
+        ar.source = source;
+    } catch (error) {
+        if (ar.session === session) setARHint('Пошук поверхонь недоступний: ' + error.message);
+    }
+}
+function updateARSurface(frame) {
+    if (activeXRMode !== 'immersive-ar' || !frame || !ar.source) return;
+    const ref = renderer.xr.getReferenceSpace();
+    if (!ref) return;
+    if (ar.placed) {
+        if (ar.anchor) {
+            let pose = null;
+            try { pose = frame.getPose(ar.anchor.anchorSpace, ref); } catch (_) {}
+            // Keep last valid pose but hide while tracking is lost.
+            blockRoot.visible = !!pose;
+            if (pose) {
+                surfaceMatrix.fromArray(pose.transform.matrix);
+                blockRoot.position.setFromMatrixPosition(surfaceMatrix);
+                blockRoot.quaternion.setFromRotationMatrix(surfaceMatrix).multiply(ar.anchorYaw);
+                blockRoot.updateMatrixWorld(true);
+            }
+        }
+        refreshARControls();
+        return;
+    }
+    let hit = null;
+    let pose = null;
+    for (const candidate of frame.getHitTestResults(ar.source)) {
+        const candidatePose = candidate.getPose(ref);
+        if (!candidatePose) continue;
+        surfaceMatrix.fromArray(candidatePose.transform.matrix);
+        const normal = new THREE.Vector3().setFromMatrixColumn(surfaceMatrix, 1).normalize();
+        if (normal.dot(up) >= Math.cos(Math.PI / 12)) { hit = candidate; pose = candidatePose; break; }
+    }
+    reticle.visible = !!hit;
+    if (!hit) {
+        ar.pending = false;
+        setARHint('Шукаємо горизонтальну поверхню: наведіть камеру на стіл або підлогу.');
+        refreshARControls();
+        return;
+    }
+    surfaceMatrix.fromArray(pose.transform.matrix);
+    reticle.position.setFromMatrixPosition(surfaceMatrix);
+    const hitQuaternion = new THREE.Quaternion().setFromRotationMatrix(surfaceMatrix);
+    const normal = up.clone().applyQuaternion(hitQuaternion);
+    // Face the row toward the viewer at placement, then freeze that orientation.
+    const viewerPose = frame.getViewerPose(ref);
+    let front = new THREE.Vector3(0, 0, 1).applyQuaternion(hitQuaternion);
+    if (viewerPose) {
+        const v = viewerPose.transform.position;
+        const toward = new THREE.Vector3(v.x,v.y,v.z).sub(reticle.position);
+        toward.addScaledVector(normal, -toward.dot(normal));
+        if (toward.lengthSq() > 0.0001) front = toward.normalize();
+    }
+    const right = new THREE.Vector3().crossVectors(normal, front).normalize();
+    front.crossVectors(right, normal).normalize();
+    reticle.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(right, normal, front));
+    const halfWidth = ((currentArray.length - 1) * AR_SPACING + 0.52 * AR_SCALE) / 2;
+    const d = 0.52 * AR_SCALE / 2;
+    const oldGeometry = footprint.geometry;
+    if (footprint.userData.halfWidth !== halfWidth) {
+        footprint.geometry = new THREE.BufferGeometry().setFromPoints([
+            new THREE.Vector3(-halfWidth,0.003,-d), new THREE.Vector3(halfWidth,0.003,-d),
+            new THREE.Vector3(halfWidth,0.003,d), new THREE.Vector3(-halfWidth,0.003,d)]);
+        oldGeometry.dispose();
+        footprint.userData.halfWidth = halfWidth;
+    }
+    setARHint('Поверхню знайдено. Торкніться екрана, зробіть XR select або натисніть «Розмістити».');
+    if (ar.pending && !sortingBusy) {
+        ar.pending = false;
+        ar.placed = true;
+        blockRoot.position.copy(reticle.position);
+        blockRoot.quaternion.copy(reticle.quaternion);
+        blockRoot.visible = true;
+        reticle.visible = false;
+        blockRoot.updateMatrixWorld(true);
+        renderBlocks(currentArray);
+        setARHint('Блоки на поверхні');
+        setStatus('Можна сортувати або вибрати іншу поверхню.');
+        // Optional native anchor: use it only if the XR runtime supports anchors.
+        // Its pose may be refined by tracking; keep the initial orientation offset.
+        if (typeof hit.createAnchor === 'function') {
+            const generation = ar.generation;
+            const session = ar.session;
+            const yaw = hitQuaternion.clone().invert().multiply(blockRoot.quaternion);
+            try {
+                hit.createAnchor().then(anchor => {
+                    if (ar.session !== session || ar.generation !== generation || !ar.placed) { anchor.delete(); return; }
+                    ar.anchorYaw = yaw;
+                    ar.anchor = anchor;
+                }).catch(() => {}); // Local reference-space placement remains available.
+            } catch (_) {}
+        }
+    }
+    refreshARControls();
+}
+placementButton.addEventListener('click', requestPlacement);
+moveButton.addEventListener('click', () => {
+    if (activeXRMode !== 'immersive-ar' || sortingBusy || xrSelected || xrHandSelected) return;
+    resetARPlacement();
+    renderBlocks(currentArray);
+});
+// Do not interpret a click on an overlay control as an XR placement gesture.
+document.body.addEventListener('beforexrselect', event => {
+    if (event.target.closest?.('button, select, .panel, .controls, .status-bar, #ar-hint')) event.preventDefault();
+});
 async function setupXRButtons() {
     for (const [id, mode] of [['btn-ar', 'immersive-ar'], ['btn-vr', 'immersive-vr']]) {
         const button = document.getElementById(id);
@@ -62,12 +256,14 @@ async function setupXRButtons() {
                         return;
                     }
                     const session = await navigator.xr.requestSession(mode, {
-                        optionalFeatures: ['hand-tracking', 'dom-overlay'],
+                        requiredFeatures: mode === 'immersive-ar' ? ['hit-test'] : [],
+                        optionalFeatures: mode === 'immersive-ar' ? ['hand-tracking', 'dom-overlay', 'anchors'] : ['hand-tracking', 'dom-overlay'],
                         domOverlay: { root: document.body }
                     });
                     activeXRMode = mode;
                     renderer.xr.setReferenceSpaceType('local');
                     await renderer.xr.setSession(session);
+                    if (mode === 'immersive-ar') await setupARSurface(session);
                 } catch (error) {
                     activeXRMode = null;
                     setStatus('Не вдалося запустити XR: ' + error.message);
@@ -170,6 +366,7 @@ hand2.addEventListener('connected', () => {
 });
 
 renderer.xr.addEventListener('sessionstart', () => {
+    document.body.classList.toggle('ar-active', activeXRMode === 'immersive-ar');
     ui.xrStatus.textContent = activeXRMode === 'immersive-ar' ? 'AR' : 'VR';
     floor.visible = gridHelper.visible = activeXRMode !== 'immersive-ar';
     if (mpCamera) mpCamera.stop();
@@ -178,12 +375,17 @@ renderer.xr.addEventListener('sessionstart', () => {
     document.getElementById('video-container').style.display = 'none';
     desktopSelectedBlock = null;
     previousPinch = false;
-    if (!sortingBusy) renderBlocks(currentArray);
+    isAnimating = false;
+    if (activeXRMode === 'immersive-ar') resetARPlacement();
+    renderBlocks(currentArray);
 });
 
 renderer.xr.addEventListener('sessionend', () => {
+    document.body.classList.remove('ar-active');
     ui.xrStatus.textContent = 'очікування';
     activeXRMode = null;
+    isAnimating = false;
+    cleanupAR();
     floor.visible = gridHelper.visible = true;
     document.getElementById('btn-ar').textContent = 'AR';
     document.getElementById('btn-vr').textContent = 'VR';
@@ -192,7 +394,7 @@ renderer.xr.addEventListener('sessionend', () => {
     document.getElementById('video-container').style.display = 'block';
     xrHandSelected = xrSelected = xrSelectedController = activeHand = null;
     xrHandWasPinching = false;
-    if (!sortingBusy) renderBlocks(currentArray);
+    renderBlocks(currentArray);
 });
 
 // 4. ЗМІННІ ПРОЄКТУ
@@ -555,15 +757,15 @@ function createBlock(value, index, state = 'normal') {
     labelBack.rotation.y = Math.PI;
     cube.add(labelBack);
 
-    const factor = activeXRMode ? 0.24 : 1;
+    const factor = activeXRMode === 'immersive-ar' ? AR_SCALE : activeXRMode ? 0.24 : 1;
     cube.scale.setScalar(factor);
     const spacing = 0.72 * factor;
     const startX = -(currentArray.length - 1) * spacing / 2;
 
     cube.position.set(
         startX + index * spacing,
-        activeXRMode ? height * factor / 2 - 0.35 : height / 2 - 0.75,
-        activeXRMode ? -0.70 : -1.35
+        activeXRMode === 'immersive-ar' ? height * factor / 2 : activeXRMode ? height * factor / 2 - 0.35 : height / 2 - 0.75,
+        activeXRMode === 'immersive-ar' ? 0 : activeXRMode ? -0.70 : -1.35
     );
 
     cube.userData = {
@@ -611,7 +813,7 @@ function renderBlocks(array, options = {}) {
 
         const block = createBlock(value, index, state);
 
-        scene.add(block);
+        blockRoot.add(block);
         blocks.push(block);
     });
 }
@@ -916,6 +1118,7 @@ async function runMerge() {
 }
 
 async function startSorting(algorithm) {
+    if (activeXRMode === 'immersive-ar' && !ar.placed) { setARHint('Спочатку розмістіть блоки на поверхні.'); return; }
     if (sortingBusy || desktopSelectedBlock || xrSelected || xrHandSelected) {
         return;
     }
@@ -1022,6 +1225,7 @@ function addResult(algorithm, time, comp, swp) {
 }
 
 async function autoML() {
+    if (activeXRMode === 'immersive-ar' && !ar.placed) { setARHint('Спочатку розмістіть блоки на поверхні.'); return; }
     if (sortingBusy || desktopSelectedBlock || xrSelected || xrHandSelected) {
         return;
     }
@@ -1090,7 +1294,7 @@ function getIntersections(controller) {
 }
 
 function xrSelectStart(event) {
-    if (sortingBusy || xrSelected || xrHandSelected || event.data?.hand) {
+    if ((activeXRMode === 'immersive-ar' && (!ar.placed || !blockRoot.visible)) || sortingBusy || xrSelected || xrHandSelected || event.data?.hand) {
         return;
     }
 
@@ -1116,7 +1320,7 @@ function xrSelectEnd(event) {
         return;
     }
 
-    scene.attach(xrSelected);
+    blockRoot.attach(xrSelected);
 
     reorderArrayByBlockPositions();
 
@@ -1200,7 +1404,7 @@ function findNearestBlockToPoint(point) {
 }
 
 function updateXRHandInteraction() {
-    if (!renderer.xr.isPresenting || sortingBusy || xrSelected) {
+    if (!renderer.xr.isPresenting || (activeXRMode === 'immersive-ar' && (!ar.placed || !blockRoot.visible)) || sortingBusy || xrSelected) {
         return;
     }
 
@@ -1236,7 +1440,8 @@ function updateXRHandInteraction() {
     }
 
     if (isPinching && xrHandSelected) {
-        xrHandSelected.position.copy(indexTip);
+        // Convert the tracked hand from world coordinates to the surface's local coordinates.
+        xrHandSelected.position.copy(blockRoot.worldToLocal(indexTip.clone()));
     }
 
     if (!isPinching && xrHandWasPinching && xrHandSelected) {
@@ -1589,7 +1794,8 @@ document
 
 // 13. АНІМАЦІЙНИЙ ЦИКЛ WEBXR
 
-function animate() {
+function animate(time, frame) {
+    updateARSurface(frame);
     updateXRHandInteraction();
     renderer.render(scene, camera3D);
 }
