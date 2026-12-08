@@ -1,347 +1,49 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="uk">
 <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>C.2.1 — Сортування в реальності | WebXR + Three.js + Hand Tracking + ML</title>
-
-    <style>
-        * { box-sizing: border-box; }
-        body {
-            margin: 0;
-            overflow: hidden;
-            font-family: "Segoe UI", Arial, sans-serif;
-            background: #050816;
-            color: white;
-        }
-
-        #video-container {
-            position: absolute;
-            inset: 0;
-            z-index: 0;
-            overflow: hidden;
-            background: #050816;
-        }
-
-        #video {
-            width: 100%;
-            height: 100%;
-            object-fit: cover;
-            transform: scaleX(-1);
-            opacity: 0.82;
-        }
-
-        #three-canvas {
-            position: absolute;
-            inset: 0;
-            z-index: 2;
-            background: transparent;
-        }
-
-        .panel {
-            position: absolute;
-            background: rgba(0, 0, 0, 0.82);
-            backdrop-filter: blur(10px);
-            border-radius: 16px;
-            z-index: 100;
-            font-family: Consolas, monospace;
-            box-shadow: 0 12px 35px rgba(0, 0, 0, 0.35);
-        }
-
-        .info-panel {
-            top: 16px;
-            left: 16px;
-            padding: 14px 18px;
-            border-left: 4px solid #00b4d8;
-            max-width: 460px;
-        }
-
-        .info-panel h1 {
-            margin: 0 0 8px 0;
-            font-size: 18px;
-        }
-
-        .info-panel p {
-            margin: 4px 0;
-            color: #d8f4ff;
-            font-size: 12px;
-        }
-
-        .stats-panel {
-            top: 16px;
-            right: 16px;
-            padding: 14px 18px;
-            min-width: 260px;
-            color: #9effa6;
-            font-size: 12px;
-            line-height: 1.55;
-        }
-
-        .stats-panel h3,
-        .ml-panel h3,
-        .results-panel h3 {
-            margin: 0 0 8px 0;
-            color: #ffffff;
-            font-size: 14px;
-        }
-
-        .ml-panel {
-            top: 190px;
-            right: 16px;
-            width: 310px;
-            padding: 14px 18px;
-            font-size: 12px;
-            line-height: 1.45;
-            color: #ffd6ff;
-        }
-
-        .hand-status {
-            top: 110px;
-            left: 16px;
-            padding: 10px 16px;
-            border-radius: 24px;
-            color: #00ff90;
-            font-size: 12px;
-        }
-
-        .current-gesture {
-            top: 158px;
-            left: 16px;
-            padding: 10px 16px;
-            border-radius: 24px;
-            color: #ffd700;
-            font-size: 18px;
-        }
-
-        .gesture-guide {
-            bottom: 112px;
-            left: 16px;
-            padding: 14px 18px;
-            width: 305px;
-            color: #d6d6d6;
-            font-size: 11px;
-            border-right: 3px solid #00b4d8;
-        }
-
-        .gesture-guide h4 {
-            margin: 0 0 8px 0;
-            color: #00b4d8;
-        }
-
-        .gesture-row {
-            display: flex;
-            justify-content: space-between;
-            gap: 12px;
-            margin: 5px 0;
-        }
-
-        .status-bar {
-            position: absolute;
-            left: 50%;
-            bottom: 84px;
-            transform: translateX(-50%);
-            background: rgba(0, 0, 0, 0.88);
-            color: #ffd700;
-            padding: 11px 24px;
-            border-radius: 40px;
-            z-index: 100;
-            white-space: nowrap;
-            font-family: Consolas, monospace;
-            font-size: 13px;
-        }
-
-        .controls {
-            position: absolute;
-            left: 16px;
-            right: 16px;
-            bottom: 16px;
-            z-index: 100;
-            background: rgba(0, 0, 0, 0.9);
-            backdrop-filter: blur(10px);
-            border-radius: 18px;
-            padding: 12px;
-            display: flex;
-            justify-content: center;
-            flex-wrap: wrap;
-            gap: 10px;
-        }
-
-        button {
-            padding: 10px 14px;
-            border: none;
-            border-radius: 12px;
-            background: linear-gradient(135deg, #1e2a5e, #0f172a);
-            color: white;
-            font-weight: 700;
-            font-size: 12px;
-            cursor: pointer;
-            transition: transform 0.15s, filter 0.15s;
-        }
-
-        button:disabled { opacity: .45; cursor: not-allowed; }
-        select { color: white; background: #1e2a5e; border: 1px solid #40547a; border-radius: 8px; padding: 8px; }
-        button:hover {
-            transform: translateY(-2px);
-            filter: brightness(1.15);
-        }
-
-        .btn-ml { background: linear-gradient(135deg, #9b2d8a, #52006a); }
-        .btn-stop { background: linear-gradient(135deg, #a4161a, #4b0000); }
-        .btn-webxr { background: linear-gradient(135deg, #0081a7, #003049); }
-
-        .results-panel {
-            left: 50%;
-            top: 16px;
-            transform: translateX(-50%);
-            width: 390px;
-            max-height: 180px;
-            overflow: auto;
-            padding: 12px 14px;
-            font-size: 11px;
-        }
-
-        table {
-            width: 100%;
-            border-collapse: collapse;
-            color: #fff;
-        }
-
-        th, td {
-            padding: 5px 6px;
-            border-bottom: 1px solid rgba(255, 255, 255, 0.16);
-            text-align: left;
-        }
-
-        th { color: #8deaff; }
-
-        .small-note {
-            color: #b8b8b8;
-            font-size: 11px;
-            margin-top: 6px;
-        }
-
-        [hidden] { display: none !important; }
-        #ar-hint {
-            position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
-            max-width: min(90vw, 420px); text-align: center; z-index: 101;
-            background: rgba(0,0,0,.78); border-radius: 12px; padding: 10px 14px;
-            font-size: 13px; pointer-events: none;
-        }
-        body.ar-active { background: transparent; }
-        body.ar-active #three-canvas { visibility: hidden; }
-        body.ar-active .info-panel, body.ar-active .gesture-guide,
-        body.ar-active .hand-status, body.ar-active .current-gesture,
-        body.ar-active .results-panel, body.ar-active .ml-panel { display: none; }
-        body.ar-active .stats-panel { top: 8px; right: 8px; min-width: 0; padding: 8px; font-size: 10px; }
-        body.ar-active .status-bar { display: none; }
-        body.ar-active.ar-placed .status-bar { display: block; top: 42px; bottom: auto; left: 8px; transform: none; max-width: 53vw; white-space: normal; font-size: 11px; padding: 7px; }
-        body.ar-active.ar-placed #ar-hint { top: 8px; left: 8px; transform: none; font-size: 11px; padding: 6px; }
-        body.ar-active .controls { bottom: 8px; left: 8px; right: 8px; padding: 6px; gap: 4px; }
-        body.ar-active .controls button, body.ar-active .controls select { font-size: 11px; padding: 7px; }
-        body.ar-active #ar-hint { top: 36%; }
-        @keyframes pulse {
-            0%, 100% { opacity: 1; }
-            50% { opacity: 0.45; }
-        }
-
-        .sorting-active { animation: pulse 1s infinite; }
-
-        @media (max-width: 900px) {
-            .ml-panel, .results-panel { display: none; }
-            .stats-panel { min-width: 210px; }
-            .gesture-guide { width: 280px; }
-        }
-    </style>
-
-    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.15.0/dist/tf.min.js"></script>
-
-    <script type="importmap">
-    {
-        "imports": {
-            "three": "https://unpkg.com/three@0.128.0/build/three.module.js"
-        }
-    }
-    </script>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Сортування в реальності — AR</title>
+<style>
+*{box-sizing:border-box} [hidden]{display:none!important}
+:root{font-family:system-ui,-apple-system,Arial,sans-serif;color:#f5f7fa;color-scheme:dark}
+body{margin:0;min-height:100dvh;background:#111820;overflow:hidden}
+#three-canvas{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;visibility:hidden}
+#overlay{position:fixed;inset:0;pointer-events:none;z-index:10}
+#overlay button,#overlay select,#overlay details{pointer-events:auto}
+button,select{font:inherit;font-size:14px;border:1px solid #ffffff26;border-radius:12px;padding:12px 14px;color:inherit;background:#27323c;min-height:44px;touch-action:manipulation}
+button:disabled{opacity:.5} button.primary{background:#21745e;border-color:#479780;font-weight:650}
+#landing{pointer-events:auto;position:absolute;inset:0;display:grid;place-items:center;padding:24px;background:#111820}
+.intro{max-width:350px;width:100%;text-align:center}h1{font-size:28px;line-height:1.15;margin:0 0 12px}p{font-size:14px;line-height:1.5;color:#b9c5d0}.intro button{width:100%;margin:18px 0 4px}#launch-message{font-size:13px;min-height:42px}
+#ar-ui{position:absolute;inset:0;pointer-events:none}
+.top{position:absolute;top:max(12px,env(safe-area-inset-top));left:12px;right:12px;display:flex;align-items:flex-start;gap:8px}
+#ar-hint{margin:0 auto 0 0;background:#111820df;border:1px solid #ffffff25;border-radius:12px;padding:10px 12px;font-size:13px;max-width:75%;line-height:1.4}
+#exit-ar{padding:8px 12px;background:#111820df}
+#scan-actions,#sort-actions{position:absolute;left:12px;right:12px;bottom:max(12px,env(safe-area-inset-bottom));max-width:480px;margin:auto;display:flex;flex-direction:column;gap:8px}
+#btn-place{width:100%;background:#21745e;border-color:#479780;font-weight:650}
+.bar{display:flex;gap:6px;padding:7px;background:#111820e8;border-radius:16px;border:1px solid #ffffff26;pointer-events:auto}
+.bar select{flex:1;min-width:0}.bar button{flex:none}#status{font-size:12px;background:#111820e8;padding:8px 12px;border-radius:10px;max-width:100%;overflow-wrap:anywhere;align-self:center;text-align:center}
+details{background:#111820f5;border:1px solid #ffffff26;border-radius:14px;padding:8px 12px;max-height:48dvh;overflow:auto}summary{font-size:13px;cursor:pointer;padding:5px}.options{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}.options button,.options select{font-size:12px;min-height:36px;padding:7px 9px}.stats{font-size:12px;line-height:1.7;color:#d3dde4}table{width:100%;font-size:11px;text-align:left;border-collapse:collapse}td,th{padding:4px;border-bottom:1px solid #ffffff20}.small{font-size:11px;color:#aab9c5}
+</style>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.15.0/dist/tf.min.js"></script>
+<script type="importmap">{"imports":{"three":"https://unpkg.com/three@0.128.0/build/three.module.js"}}</script>
 </head>
 <body>
-    <div id="video-container">
-        <video id="video" autoplay playsinline muted></video>
-    </div>
-
-    <div class="panel info-panel">
-        <h1>C.2.1 — Сортування в реальності</h1>
-        <p>Three.js + WebXR + MediaPipe Hand Tracking + TensorFlow.js</p>
-        <p>Режими: камера / AR / VR / Auto-ML</p>
-        <p class="small-note">Для WebXR відкрийте сторінку через HTTPS або localhost.</p>
-    </div>
-
-    <div class="panel stats-panel">
-        <h3>Статистика</h3>
-         Порівнянь: <span id="comparisons">0</span><br />
-         Перестановок / зсувів / записів: <span id="swaps">0</span><br />
-         Час: <span id="time">0.00</span> с<br />
-         ML вибір: <span id="ml-choice">-</span><br />
-         WebXR: <span id="xr-status">очікування</span>
-    </div>
-
-    <div class="panel ml-panel">
-        <h3>Пояснення ML-вибору</h3>
-        <div id="ml-explain">Модель ще не виконувала аналіз.</div>
-    </div>
-
-    <div class="panel results-panel">
-        <h3>Таблиця запусків</h3>
-        <table>
-            <thead>
-                <tr>
-                    <th>Алгоритм</th>
-                    <th>Час</th>
-                    <th>Порівн.</th>
-                    <th>Переміщ.</th>
-                </tr>
-            </thead>
-            <tbody id="results-body">
-                <tr><td colspan="4">Ще немає запусків</td></tr>
-            </tbody>
-        </table>
-    </div>
-
-    <div class="panel hand-status" id="hand-status"> Очікування руки...</div>
-    <div class="panel current-gesture" id="current-gesture">❓</div>
-
-    <div class="panel gesture-guide">
-        <h4>Жести для керування</h4>
-        <div class="gesture-row"><span>🤏 Пінцет</span><strong>взяти блок</strong></div>
-        <div class="gesture-row"><span>☝️ Вказівний</span><strong>Bubble</strong></div>
-        <div class="gesture-row"><span>✌️ Мир</span><strong>Quick</strong></div>
-        <div class="gesture-row"><span>🖐️ Долоня</span><strong>Auto-ML</strong></div>
-        <div class="gesture-row"><span>👊 Кулак</span><strong>Стоп</strong></div>
-        <div class="gesture-row"><span>👍 Палець вгору</span><strong>Новий масив</strong></div>
-    </div>
-
-    <div class="status-bar" id="status"> Запуск програми...</div>
-
-    <div id="ar-hint" hidden role="status"></div>
-    <div class="controls">
-        <select id="array-mode" aria-label="Тип масиву"><option value="random">Випадковий</option><option value="almostSorted">Майже впорядкований</option><option value="manyDuplicates">Багато дублікатів</option></select>
-        <select id="array-size" aria-label="Розмір масиву"><option>5</option><option selected>9</option><option>11</option><option>13</option></select>
-        <button id="btn-generate">Новий масив</button>
-        <button id="btn-reset">Початковий масив</button>
-        <button id="btn-ar" class="btn-webxr" disabled>AR</button>
-        <button id="btn-place" class="btn-webxr" hidden disabled>Розмістити</button>
-        <button id="btn-relocate" class="btn-webxr" hidden>Інша поверхня</button>
-        <button id="btn-vr" class="btn-webxr" disabled>VR</button>
-        <button id="btn-ml" class="btn-ml">Auto-ML</button>
-        <button id="btn-bubble">Bubble</button>
-        <button id="btn-insertion">Insertion</button>
-        <button id="btn-quick">Quick</button>
-        <button id="btn-merge">Merge</button>
-        <button id="btn-stop" class="btn-stop">Стоп</button>
-    </div>
-
-    <script type="module" src="app.js"></script>
-
-</body>
-</html>
+<div id="overlay">
+ <main id="landing"><div class="intro"><h1>Сортування<br>в реальності</h1><p>Розмісти числові блоки на столі або підлозі та досліджуй алгоритми сортування.</p><button id="btn-ar" class="primary" disabled>Запустити AR</button><p id="launch-message" role="status">Перевіряємо підтримку WebXR…</p></div></main>
+ <section id="ar-ui" hidden>
+  <div class="top"><div id="ar-hint" role="status"></div><button id="exit-ar" aria-label="Вийти з AR">✕</button></div>
+  <div id="scan-actions"><button id="btn-place" disabled>Розмістити</button></div>
+  <div id="sort-actions" hidden>
+   <div id="status" role="status"></div>
+   <details id="more"><summary>Додатково · статистика</summary>
+    <div class="options"><button id="btn-generate">Новий масив</button><button id="btn-reset">Відновити</button><button id="btn-relocate">Інша поверхня</button><select id="array-size" aria-label="Розмір масиву"><option selected>5</option><option>7</option><option>9</option></select><select id="array-mode" aria-label="Тип масиву"><option value="random">Випадковий</option><option value="almostSorted">Майже впорядкований</option><option value="manyDuplicates">З дублікатами</option></select></div>
+    <div class="stats">Порівняння: <span id="comparisons">0</span> · Переміщення: <span id="swaps">0</span> · Час: <span id="time">0</span> с<br>ML: <span id="ml-choice">—</span><br>Прив’язка: <span id="xr-status">—</span><div id="ml-explain"></div></div>
+    <table><thead><tr><th>Алгоритм</th><th>Час</th><th>Порівн.</th><th>Перем.</th></tr></thead><tbody id="results-body"></tbody></table>
+    <p class="small">На телефоні торкнися двох блоків, щоб поміняти їх місцями. На сумісній XR-гарнітурі захопи блок пальцями.</p>
+   </details>
+   <div class="bar"><select id="algorithm" aria-label="Алгоритм"><option value="ml">Auto-ML</option><option value="bubble">Bubble Sort</option><option value="insertion">Insertion Sort</option><option value="quick">Quick Sort</option><option value="merge">Merge Sort</option></select><button id="btn-start" class="primary">Сортувати</button><button id="btn-stop" hidden>Стоп</button></div>
+  </div>
+ </section>
+</div>
+<script type="module" src="app.js?v=3"></script>
+</body></html>
