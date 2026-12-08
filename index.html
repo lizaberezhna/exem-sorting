@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>C.2.1 — Сортування в реальності | WebXR + Three.js + Hand Tracking + ML</title>
+
+    <style>
+        * { box-sizing: border-box; }
+        body {
+            margin: 0;
+            overflow: hidden;
+            font-family: "Segoe UI", Arial, sans-serif;
+            background: #050816;
+            color: white;
+        }
+
+        #video-container {
+            position: absolute;
+            inset: 0;
+            z-index: 0;
+            overflow: hidden;
+            background: #050816;
+        }
+
+        #video {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            transform: scaleX(-1);
+            opacity: 0.82;
+        }
+
+        #three-canvas {
+            position: absolute;
+            inset: 0;
+            z-index: 2;
+            background: transparent;
+        }
+
+        .panel {
+            position: absolute;
+            background: rgba(0, 0, 0, 0.82);
+            backdrop-filter: blur(10px);
+            border-radius: 16px;
+            z-index: 100;
+            font-family: Consolas, monospace;
+            box-shadow: 0 12px 35px rgba(0, 0, 0, 0.35);
+        }
+
+        .info-panel {
+            top: 16px;
+            left: 16px;
+            padding: 14px 18px;
+            border-left: 4px solid #00b4d8;
+            max-width: 460px;
+        }
+
+        .info-panel h1 {
+            margin: 0 0 8px 0;
+            font-size: 18px;
+        }
+
+        .info-panel p {
+            margin: 4px 0;
+            color: #d8f4ff;
+            font-size: 12px;
+        }
+
+        .stats-panel {
+            top: 16px;
+            right: 16px;
+            padding: 14px 18px;
+            min-width: 260px;
+            color: #9effa6;
+            font-size: 12px;
+            line-height: 1.55;
+        }
+
+        .stats-panel h3,
+        .ml-panel h3,
+        .results-panel h3 {
+            margin: 0 0 8px 0;
+            color: #ffffff;
+            font-size: 14px;
+        }
+
+        .ml-panel {
+            top: 190px;
+            right: 16px;
+            width: 310px;
+            padding: 14px 18px;
+            font-size: 12px;
+            line-height: 1.45;
+            color: #ffd6ff;
+        }
+
+        .hand-status {
+            top: 110px;
+            left: 16px;
+            padding: 10px 16px;
+            border-radius: 24px;
+            color: #00ff90;
+            font-size: 12px;
+        }
+
+        .current-gesture {
+            top: 158px;
+            left: 16px;
+            padding: 10px 16px;
+            border-radius: 24px;
+            color: #ffd700;
+            font-size: 18px;
+        }
+
+        .gesture-guide {
+            bottom: 112px;
+            left: 16px;
+            padding: 14px 18px;
+            width: 305px;
+            color: #d6d6d6;
+            font-size: 11px;
+            border-right: 3px solid #00b4d8;
+        }
+
+        .gesture-guide h4 {
+            margin: 0 0 8px 0;
+            color: #00b4d8;
+        }
+
+        .gesture-row {
+            display: flex;
+            justify-content: space-between;
+            gap: 12px;
+            margin: 5px 0;
+        }
+
+        .status-bar {
+            position: absolute;
+            left: 50%;
+            bottom: 84px;
+            transform: translateX(-50%);
+            background: rgba(0, 0, 0, 0.88);
+            color: #ffd700;
+            padding: 11px 24px;
+            border-radius: 40px;
+            z-index: 100;
+            white-space: nowrap;
+            font-family: Consolas, monospace;
+            font-size: 13px;
+        }
+
+        .controls {
+            position: absolute;
+            left: 16px;
+            right: 16px;
+            bottom: 16px;
+            z-index: 100;
+            background: rgba(0, 0, 0, 0.9);
+            backdrop-filter: blur(10px);
+            border-radius: 18px;
+            padding: 12px;
+            display: flex;
+            justify-content: center;
+            flex-wrap: wrap;
+            gap: 10px;
+        }
+
+        button {
+            padding: 10px 14px;
+            border: none;
+            border-radius: 12px;
+            background: linear-gradient(135deg, #1e2a5e, #0f172a);
+            color: white;
+            font-weight: 700;
+            font-size: 12px;
+            cursor: pointer;
+            transition: transform 0.15s, filter 0.15s;
+        }
+
+        button:disabled { opacity: .45; cursor: not-allowed; }
+        select { color: white; background: #1e2a5e; border: 1px solid #40547a; border-radius: 8px; padding: 8px; }
+        button:hover {
+            transform: translateY(-2px);
+            filter: brightness(1.15);
+        }
+
+        .btn-ml { background: linear-gradient(135deg, #9b2d8a, #52006a); }
+        .btn-stop { background: linear-gradient(135deg, #a4161a, #4b0000); }
+        .btn-webxr { background: linear-gradient(135deg, #0081a7, #003049); }
+
+        .results-panel {
+            left: 50%;
+            top: 16px;
+            transform: translateX(-50%);
+            width: 390px;
+            max-height: 180px;
+            overflow: auto;
+            padding: 12px 14px;
+            font-size: 11px;
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            color: #fff;
+        }
+
+        th, td {
+            padding: 5px 6px;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.16);
+            text-align: left;
+        }
+
+        th { color: #8deaff; }
+
+        .small-note {
+            color: #b8b8b8;
+            font-size: 11px;
+            margin-top: 6px;
+        }
+
+        @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.45; }
+        }
+
+        .sorting-active { animation: pulse 1s infinite; }
+
+        @media (max-width: 900px) {
+            .ml-panel, .results-panel { display: none; }
+            .stats-panel { min-width: 210px; }
+            .gesture-guide { width: 280px; }
+        }
+    </style>
+
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.15.0/dist/tf.min.js"></script>
+
+    <script type="importmap">
+    {
+        "imports": {
+            "three": "https://unpkg.com/three@0.128.0/build/three.module.js"
+        }
+    }
+    </script>
+</head>
+<body>
+    <div id="video-container">
+        <video id="video" autoplay playsinline muted></video>
+    </div>
+
+    <div class="panel info-panel">
+        <h1>C.2.1 — Сортування в реальності</h1>
+        <p>Three.js + WebXR + MediaPipe Hand Tracking + TensorFlow.js</p>
+        <p>Режими: камера / AR / VR / Auto-ML</p>
+        <p class="small-note">Для WebXR відкрийте сторінку через HTTPS або localhost.</p>
+    </div>
+
+    <div class="panel stats-panel">
+        <h3>Статистика</h3>
+         Порівнянь: <span id="comparisons">0</span><br />
+         Перестановок / зсувів / записів: <span id="swaps">0</span><br />
+         Час: <span id="time">0.00</span> с<br />
+         ML вибір: <span id="ml-choice">-</span><br />
+         WebXR: <span id="xr-status">очікування</span>
+    </div>
+
+    <div class="panel ml-panel">
+        <h3>Пояснення ML-вибору</h3>
+        <div id="ml-explain">Модель ще не виконувала аналіз.</div>
+    </div>
+
+    <div class="panel results-panel">
+        <h3>Таблиця запусків</h3>
+        <table>
+            <thead>
+                <tr>
+                    <th>Алгоритм</th>
+                    <th>Час</th>
+                    <th>Порівн.</th>
+                    <th>Переміщ.</th>
+                </tr>
+            </thead>
+            <tbody id="results-body">
+                <tr><td colspan="4">Ще немає запусків</td></tr>
+            </tbody>
+        </table>
+    </div>
+
+    <div class="panel hand-status" id="hand-status"> Очікування руки...</div>
+    <div class="panel current-gesture" id="current-gesture">❓</div>
+
+    <div class="panel gesture-guide">
+        <h4>Жести для керування</h4>
+        <div class="gesture-row"><span>🤏 Пінцет</span><strong>взяти блок</strong></div>
+        <div class="gesture-row"><span>☝️ Вказівний</span><strong>Bubble</strong></div>
+        <div class="gesture-row"><span>✌️ Мир</span><strong>Quick</strong></div>
+        <div class="gesture-row"><span>🖐️ Долоня</span><strong>Auto-ML</strong></div>
+        <div class="gesture-row"><span>👊 Кулак</span><strong>Стоп</strong></div>
+        <div class="gesture-row"><span>👍 Палець вгору</span><strong>Новий масив</strong></div>
+    </div>
+
+    <div class="status-bar" id="status"> Запуск програми...</div>
+
+    <div class="controls">
+        <select id="array-mode" aria-label="Тип масиву"><option value="random">Випадковий</option><option value="almostSorted">Майже впорядкований</option><option value="manyDuplicates">Багато дублікатів</option></select>
+        <select id="array-size" aria-label="Розмір масиву"><option>5</option><option selected>9</option><option>11</option><option>13</option></select>
+        <button id="btn-generate">Новий масив</button>
+        <button id="btn-reset">Початковий масив</button>
+        <button id="btn-ar" class="btn-webxr" disabled>AR</button>
+        <button id="btn-vr" class="btn-webxr" disabled>VR</button>
+        <button id="btn-ml" class="btn-ml">Auto-ML</button>
+        <button id="btn-bubble">Bubble</button>
+        <button id="btn-insertion">Insertion</button>
+        <button id="btn-quick">Quick</button>
+        <button id="btn-merge">Merge</button>
+        <button id="btn-stop" class="btn-stop">Стоп</button>
+    </div>
+
+    <script type="module" src="app.js"></script>
+
+</body>
+</html>
