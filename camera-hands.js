@@ -21,7 +21,7 @@ class CameraReader {
     read(texture, width, height) {
         const g = this.gl;
         if (!g.createVertexArray) throw new Error('Потрібен WebGL 2');
-        const scale = Math.min(1, 480 / Math.max(width, height));
+        const scale = Math.min(1, 640 / Math.max(width, height));
         const w = Math.max(1, Math.round(width * scale)), h = Math.max(1, Math.round(height * scale));
         const flags = [g.BLEND,g.DEPTH_TEST,g.CULL_FACE,g.SCISSOR_TEST,g.STENCIL_TEST,g.RASTERIZER_DISCARD];
         const old = {draw:g.getParameter(g.DRAW_FRAMEBUFFER_BINDING),read:g.getParameter(g.READ_FRAMEBUFFER_BINDING),
@@ -78,7 +78,7 @@ class CameraReader {
 export class CameraHands {
     constructor(session, gl, onResult, onStatus) {
         this.session=session;this.gl=gl;this.onResult=onResult;this.onStatus=onStatus;
-        this.last=0;this.busy=false;this.closed=false;this.ready=false;this.failed=false;this.missing=0;
+        this.last=-Infinity;this.busy=false;this.closed=false;this.ready=false;this.failed=false;this.missing=0;
     }
     async init(){
         try{
@@ -86,13 +86,20 @@ export class CameraHands {
             this.binding=new XRWebGLBinding(this.session,this.gl);this.reader=new CameraReader(this.gl);
             const Hands=await loadHands();if(this.closed)return;
             this.hands=new Hands({locateFile:file=>CDN+file});
-            this.hands.setOptions({maxNumHands:1,modelComplexity:0,minDetectionConfidence:0.65,minTrackingConfidence:0.65});
-            this.hands.onResults(results=>{if(!this.closed && this.pending)this.onResult(results.multiHandLandmarks?.[0]||null,this.pending);});
+            this.hands.setOptions({maxNumHands:1,modelComplexity:0,minDetectionConfidence:0.5,minTrackingConfidence:0.5});
+            this.hands.onResults(results=>{
+                if(this.closed || !this.pending)return;
+                const points=results.multiHandLandmarks?.[0]||null;
+                const meta=this.pending;
+                meta.latency=performance.now()-meta.time;
+                this.onResult(points,meta);
+                this.preview(points,meta);
+            });
             await this.hands.initialize();if(this.closed)return;this.ready=true;this.onStatus('ready');
         }catch(error){if(!this.closed){this.failed=true;this.onStatus('error',error.message);}}
     }
     update(frame,ref,generation,time){
-        if(this.closed||!this.ready||this.failed||this.busy||time-this.last<100)return;
+        if(this.closed||!this.ready||this.failed||this.busy||time-this.last<65)return;
         this.last=time;
         const view=frame.getViewerPose(ref)?.views.find(v=>v.camera);
         if(!view){if(++this.missing===15){this.onStatus('error','Браузер не надає кадри AR-камери');}return;}
@@ -100,10 +107,25 @@ export class CameraHands {
         try{
             const texture=this.binding.getCameraImage(view.camera);if(!texture)throw new Error('Немає кадру камери');
             const image=this.reader.read(texture,view.camera.width,view.camera.height);
-            this.pending={projection:Array.from(view.projectionMatrix),world:Array.from(view.transform.matrix),generation,time:performance.now(),aspect:image.width/image.height};
+            this.pending={image,projection:Array.from(view.projectionMatrix),world:Array.from(view.transform.matrix),generation,time:performance.now(),aspect:image.width/image.height};
             this.busy=true;
             Promise.resolve(this.hands.send({image})).catch(error=>{if(!this.closed){this.failed=true;this.onStatus('error',error.message);}}).finally(()=>{this.busy=false;this.pending=null;});
         }catch(error){this.failed=true;this.onStatus('error',error.message);}
+    }
+    preview(points,meta){
+        const canvas=document.getElementById('hand-preview');
+        const details=document.getElementById('hand-debug');
+        if(!canvas || !details?.open || !document.getElementById('more')?.open)return;
+        const w=320,h=Math.max(1,Math.round(w/meta.aspect));
+        if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}
+        const ctx=canvas.getContext('2d');
+        ctx.drawImage(meta.image,0,0,w,h);
+        if(!points)return;
+        ctx.strokeStyle='#50ffab';ctx.lineWidth=2;
+        for(const chain of [[0,1,2,3,4],[0,5,6,7,8],[5,9,10,11,12],[9,13,14,15,16],[13,17,18,19,20],[17,0]]){
+            ctx.beginPath();chain.forEach((i,j)=>{const p=points[i];if(j===0)ctx.moveTo(p.x*w,p.y*h);else ctx.lineTo(p.x*w,p.y*h);});ctx.stroke();
+        }
+        points.forEach((p,i)=>{ctx.fillStyle=i===4||i===8?'#ffcc44':'#50ffab';ctx.beginPath();ctx.arc(p.x*w,p.y*h,i===4||i===8?4:2,0,2*Math.PI);ctx.fill();});
     }
     close(){this.closed=true;this.ready=false;this.reader?.dispose();if(this.hands){const hands=this.hands;const finish=()=>Promise.resolve(hands.close()).catch(()=>{});if(this.busy)setTimeout(finish,1000);else finish();}}
 }
