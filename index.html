@@ -39,11 +39,12 @@ details{background:#111820f5;border:1px solid #ffffff26;border-radius:14px;paddi
     <div class="options"><button id="btn-generate">Новий масив</button><button id="btn-reset">Відновити</button><button id="btn-relocate">Інша поверхня</button><select id="array-size" aria-label="Розмір масиву"><option selected>5</option><option>7</option><option>9</option></select><select id="array-mode" aria-label="Тип масиву"><option value="random">Випадковий</option><option value="almostSorted">Майже впорядкований</option><option value="manyDuplicates">З дублікатами</option></select></div>
     <div class="stats">Порівняння: <span id="comparisons">0</span> · Переміщення: <span id="swaps">0</span> · Час: <span id="time">0</span> с<br>ML: <span id="ml-choice">—</span><br>Прив’язка: <span id="xr-status">—</span><div id="ml-explain"></div></div>
     <table><thead><tr><th>Алгоритм</th><th>Час</th><th>Порівн.</th><th>Перем.</th></tr></thead><tbody id="results-body"></tbody></table>
-    <p class="small">Покажи руку камері. Зведи великий і вказівний пальці над блоком, перемісти руку, розведи пальці. На гарнітурі піднеси пальці до блока.</p>
+    <details id="hand-debug"><summary>Діагностика руки (v5)</summary><div class="small" id="hand-debug-status">Очікуємо камеру.</div><canvas id="hand-preview" width="320" height="240" style="display:block;width:100%;max-width:200px;max-height:22dvh;object-fit:contain;margin:6px auto"></canvas><p class="small">Зелений контур — розпізнані суглоби. Жовті точки — кінчики пальців. Кадр обробляється локально.</p></details>
+    <p class="small">Покажи всю кисть, включно із зап’ястям. Зведи великий і вказівний пальці над блоком, перемісти руку, розведи пальці. На гарнітурі піднеси пальці до блока.</p>
    </details>
    <div class="bar"><select id="algorithm" aria-label="Алгоритм"><option value="ml">Auto-ML</option><option value="bubble">Bubble Sort</option><option value="insertion">Insertion Sort</option><option value="quick">Quick Sort</option><option value="merge">Merge Sort</option></select><button id="btn-start" class="primary">Сортувати</button><button id="btn-stop" hidden>Стоп</button></div>
   </div>
  </section>
 </div>
-<script type="module" src="app.js?v=4"></script>
+<script type="module" src="app.js?v=5"></script>
 </body></html>
