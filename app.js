@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { CameraHands } from './camera-hands.js?v=4';
 
 const tf = window.tf;
 
@@ -64,6 +65,13 @@ const moveButton = document.getElementById('btn-relocate');
 const arHint = document.getElementById('ar-hint');
 function setARHint(text) { if (arHint.textContent !== text) arHint.textContent = text; }
 let tappedIndex = null;
+let cameraHands = null;
+let handMode = 'waiting';
+let handMessage = '';
+let lastHandSeen = 0;
+let pinchDown = false;
+let grab = null;
+let nativeSource = null;
 let mlPreparing = false;
 const launchMessage = document.getElementById('launch-message');
 const startButton = document.getElementById('btn-start');
@@ -85,6 +93,7 @@ function clearAnchor() {
     ar.anchor = null;
 }
 function resetARPlacement() {
+    cancelHandGrab();
     ar.generation++;
     clearAnchor();
     ar.placed = false;
@@ -105,35 +114,11 @@ function requestPlacement() {
     refreshARControls();
 }
 function onARSelect(event) {
-    if (!ar.placed) { requestPlacement(); return; }
-    // Screen touches must not attach a mesh to the moving camera/controller.
-    if (event.inputSource.targetRayMode !== 'screen' || !blockRoot.visible || sortingBusy || mlPreparing) return;
-    let pose;
-    try { pose = event.frame.getPose(event.inputSource.targetRaySpace, renderer.xr.getReferenceSpace()); } catch (_) { return; }
-    if (!pose) return;
-    const matrix = new THREE.Matrix4().fromArray(pose.transform.matrix);
-    raycaster.ray.origin.setFromMatrixPosition(matrix);
-    raycaster.ray.direction.set(0,0,-1).transformDirection(matrix);
-    scene.updateMatrixWorld(true);
-    const hit = raycaster.intersectObjects(blocks, false)[0];
-    if (!hit) return;
-    const index = hit.object.userData.index;
-    if (tappedIndex === null) {
-        tappedIndex = index;
-        renderBlocks(currentArray, {selected: [index]});
-        setStatus('Торкнися другого блока для обміну.');
-    } else {
-        const first = tappedIndex;
-        tappedIndex = null;
-        if (first !== index) {
-            [currentArray[first], currentArray[index]] = [currentArray[index], currentArray[first]];
-            swaps++; updateStats();
-        }
-        renderBlocks(currentArray);
-        setStatus('Порядок блоків оновлено.');
-    }
+    // Selection can confirm surface placement, but never sorts by screen taps.
+    if (!ar.placed) requestPlacement();
 }
 function cleanupAR() {
+    cameraHands?.close(); cameraHands = null; handMode = 'waiting'; handMessage = ''; cancelHandGrab();
     ar.generation++;
     clearAnchor();
     if (ar.source) { try { ar.source.cancel(); } catch (_) {} }
@@ -155,6 +140,7 @@ async function setupARSurface(session) {
         // A discontinuous tracking reset invalidates an unanchored world pose.
         if (ar.placed && !ar.anchor) {
             isAnimating = false;
+            cancelHandGrab();
             xrHandSelected = xrSelected = xrSelectedController = activeHand = null;
             xrHandWasPinching = false;
             resetARPlacement();
@@ -191,7 +177,7 @@ function updateARSurface(frame) {
                 blockRoot.updateMatrixWorld(true);
             }
         }
-        setARHint(blockRoot.visible ? 'Блоки розміщено' : 'Відновлюємо просторове відстеження…');
+        setARHint(blockRoot.visible ? (handMessage || 'Блоки розміщено. Покажи руку.') : 'Відновлюємо просторове відстеження…');
         refreshARControls();
         return;
     }
@@ -239,7 +225,7 @@ function updateARSurface(frame) {
         renderBlocks(currentArray);
         setARHint('Блоки на поверхні');
         ui.xrStatus.textContent = 'локальні координати кімнати';
-        setStatus('Торкнися двох блоків для обміну або запусти алгоритм.');
+        setStatus('Зведи великий і вказівний пальці над блоком, перемісти та розведи пальці.');
         // Optional native anchor: use it only if the XR runtime supports anchors.
         // Its pose may be refined by tracking; keep the initial orientation offset.
         if (typeof hit.createAnchor === 'function') {
@@ -286,13 +272,23 @@ async function setupXRButtons() {
                 const handheld = /Android|iPhone|iPad/i.test(navigator.userAgent) && !/Oculus|Quest|Pico/i.test(navigator.userAgent);
                 session = await navigator.xr.requestSession('immersive-ar', {
                     requiredFeatures: handheld ? ['local', 'hit-test', 'dom-overlay'] : ['local', 'hit-test'],
-                    optionalFeatures: handheld ? ['anchors', 'hand-tracking'] : ['dom-overlay', 'anchors', 'hand-tracking'],
+                    optionalFeatures: handheld ? ['anchors', 'hand-tracking', 'camera-access'] : ['dom-overlay', 'anchors', 'hand-tracking', 'camera-access'],
                     domOverlay: {root: overlay}
                 });
                 activeXRMode = 'immersive-ar';
                 renderer.xr.setReferenceSpaceType('local');
                 await renderer.xr.setSession(session);
                 await setupARSurface(session);
+                if (handheld || !Array.from(session.inputSources).some(source => source.hand)) {
+                    cameraHands = new CameraHands(session, renderer.getContext(), onCameraHand, (state, reason) => {
+                        if (ar.session !== session || handMode === 'native') return;
+                        handMode = state === 'ready' ? 'camera' : 'unavailable';
+                        handMessage = state === 'ready' ? 'Покажи руку камері. Зведи пальці над блоком.' : 'Жести камери недоступні: ' + reason;
+                        if (state === 'error') cancelHandGrab();
+                    });
+                    handMessage = 'Завантажуємо розпізнавання рук…';
+                    cameraHands.init();
+                }
             } catch (error) {
                 if (session) { try { await session.end(); } catch (_) {} }
                 activeXRMode = null;
@@ -326,6 +322,7 @@ renderer.xr.addEventListener('sessionstart', () => {
 });
 renderer.xr.addEventListener('sessionend', () => {
     activeXRMode = null;
+    cancelHandGrab();
     isAnimating = false;
     xrHandSelected = xrSelected = xrSelectedController = activeHand = null;
     xrHandWasPinching = false;
@@ -1299,110 +1296,130 @@ controller2.addEventListener('selectend', xrSelectEnd);
 
 // 10. WEBXR HAND TRACKING
 
-function getJointWorldPosition(hand, jointName) {
-    const joint = hand.joints?.[jointName];
-
-    if (!joint || joint.visible === false || hand.visible === false) {
-        return null;
-    }
-
-    const position = new THREE.Vector3();
-
-    joint.getWorldPosition(position);
-
-    return position;
+// Native WebXR supplies 3D joints. On phones MediaPipe supplies image
+// landmarks; unproject the synchronized image ray into the fixed surface group.
+function canUseHands() {
+    return renderer.xr.isPresenting && ar.placed && blockRoot.visible && !sortingBusy && !mlPreparing && !xrSelected;
 }
-
-function isXRHandPinching(hand) {
-    const thumbTip = getJointWorldPosition(hand, 'thumb-tip');
-    const indexTip = getJointWorldPosition(hand, 'index-finger-tip');
-
-    if (!thumbTip || !indexTip) {
-        return false;
+function cancelHandGrab() {
+    if (grab && xrHandSelected && blocks.includes(xrHandSelected)) {
+        xrHandSelected.position.copy(grab.home);
+        xrHandSelected.material.color.set(grab.color);
+        xrHandSelected.material.emissive.setHex(0);
+        xrHandSelected.material.emissiveIntensity = 0;
     }
-
-    const distance = thumbTip.distanceTo(indexTip);
-
-    return distance < 0.035;
+    grab = null; xrHandSelected = null; pinchDown = false; nativeSource = null; lastHandSeen = 0;
 }
-
-function findNearestBlockToPoint(point) {
-    let nearestBlock = null;
-    let minDistance = 0.12;
-
-    blocks.forEach(block => {
-        const blockPosition = new THREE.Vector3();
-
-        block.getWorldPosition(blockPosition);
-
-        const distance = blockPosition.distanceTo(point);
-
-        if (distance < minDistance) {
-            minDistance = distance;
-            nearestBlock = block;
-        }
-    });
-
-    return nearestBlock;
+function startHandGrab(block, localPoint) {
+    if (!block || !localPoint) return;
+    grab = {home:block.position.clone(),color:block.material.color.getHex(),offset:block.position.x-localPoint.x,
+        target:block.userData.index,source:block.userData.index};
+    xrHandSelected = block;
+    block.material.color.setHex(0xbd7bff);
+    block.material.emissive.setHex(0x3a0ca3);block.material.emissiveIntensity=0.5;
+    handMessage='Блок захоплено. Перемісти руку вздовж ряду.';
+    refreshARControls();
 }
-
-function updateXRHandInteraction() {
-    if (!renderer.xr.isPresenting || mlPreparing || (activeXRMode === 'immersive-ar' && (!ar.placed || !blockRoot.visible)) || sortingBusy || xrSelected) {
-        return;
+function moveHandGrab(localPoint) {
+    if (!grab || !localPoint || !Number.isFinite(localPoint.x)) return;
+    const min=-(currentArray.length-1)*AR_SPACING/2;
+    const x=THREE.MathUtils.clamp(localPoint.x+grab.offset,min,min+(currentArray.length-1)*AR_SPACING);
+    grab.target=THREE.MathUtils.clamp(Math.round((x-min)/AR_SPACING),0,currentArray.length-1);
+    xrHandSelected.position.x=x;
+    xrHandSelected.position.y=grab.home.y+0.025;
+    xrHandSelected.position.z=0;
+}
+function releaseHandGrab() {
+    if (!grab) return;
+    const {source,target}=grab;
+    if(source!==target){[currentArray[source],currentArray[target]]=[currentArray[target],currentArray[source]];swaps++;updateStats();}
+    grab=null;xrHandSelected=null;renderBlocks(currentArray);refreshARControls();
+    const sorted=currentArray.every((v,i)=>i===0||currentArray[i-1]<=v);
+    handMessage=sorted?'Масив відсортовано!':'Розведи пальці та захопи наступний блок.';
+    setStatus(sorted?'Ручне сортування завершено.':source===target?'Блок залишено на місці.':'Блоки поміняно місцями.');
+}
+function updatePinch(distance,close,open,pick,point) {
+    lastHandSeen=performance.now();
+    if(!pinchDown && distance<close){pinchDown=true;const block=pick();if(block)startHandGrab(block,point(block));}
+    else if(pinchDown && distance>open){pinchDown=false;releaseHandGrab();}
+    if(pinchDown && grab)moveHandGrab(point(xrHandSelected));
+}
+function findNearestBlockToPoint(world) {
+    const local=blockRoot.worldToLocal(world.clone());let best=null,min=0.035;
+    for(const block of blocks){
+        const box=block.geometry.boundingBox || (block.geometry.computeBoundingBox(),block.geometry.boundingBox);
+        const p=local.clone().sub(block.position).divide(block.scale);
+        const d=box.distanceToPoint(p)*AR_SCALE;
+        if(d<min){min=d;best=block;}
     }
-
-    const hand = activeHand || [hand1, hand2].find(h => isXRHandPinching(h));
-    const indexTip = hand && getJointWorldPosition(hand, 'index-finger-tip');
-
-    if (!indexTip) {
-        if (xrHandSelected) {
-            reorderArrayByBlockPositions();
-            xrHandSelected = null;
-            renderBlocks(currentArray);
+    return best;
+}
+function nativeHandPose(frame,source,ref){
+    try{
+        const a=frame.getJointPose(source.hand.get('thumb-tip'),ref),b=frame.getJointPose(source.hand.get('index-finger-tip'),ref);
+        if(!a||!b)return null;
+        const thumb=new THREE.Vector3().copy(a.transform.position),index=new THREE.Vector3().copy(b.transform.position);
+        return {source,center:thumb.clone().add(index).multiplyScalar(.5),distance:thumb.distanceTo(index)};
+    }catch(_){return null;}
+}
+function updateXRHandInteraction(frame) {
+    const sources=Array.from(ar.session?.inputSources || []).filter(source=>source.hand);
+    if(sources.length && handMode!=='native'){
+        cancelHandGrab();cameraHands?.close();cameraHands=null;handMode='native';handMessage='WebXR: зведи пальці біля блока.';
+    }
+    if(!canUseHands()){if(grab||pinchDown)cancelHandGrab();return;}
+    if(sources.length){
+        const ref=renderer.xr.getReferenceSpace();
+        const poses=sources.map(s=>nativeHandPose(frame,s,ref)).filter(Boolean);
+        const hand=nativeSource?poses.find(p=>p.source===nativeSource):poses.find(p=>p.distance<.025)||poses[0];
+        if(hand){
+            if(!pinchDown && hand.distance<.025)nativeSource=hand.source;
+            updatePinch(hand.distance,.025,.045,()=>findNearestBlockToPoint(hand.center),()=>blockRoot.worldToLocal(hand.center.clone()));
+            if(!pinchDown)nativeSource=null;
         }
-        activeHand = null;
-        xrHandWasPinching = false;
-        return;
     }
-
-    const isPinching = isXRHandPinching(hand);
-
-    if (isPinching && !xrHandWasPinching) {
-        const block = findNearestBlockToPoint(indexTip);
-
-        if (block) {
-            tappedIndex = null;
-            activeHand = hand;
-            xrHandSelected = block;
-
-            xrHandSelected.material.color.set(0xbd7bff);
-            xrHandSelected.material.emissive.set(0x3a0ca3);
-            xrHandSelected.material.emissiveIntensity = 0.5;
-
-            setStatus('WebXR Hand Tracking: блок захоплено рукою');
-        }
+    if((grab||pinchDown)&&performance.now()-lastHandSeen>750){cancelHandGrab();refreshARControls();handMessage='Руку втрачено. Покажи її знову.';}
+}
+function cameraRay(landmark,meta){
+    const cameraWorld=new THREE.Matrix4().fromArray(meta.world);
+    const inverseProjection=new THREE.Matrix4().fromArray(meta.projection).invert();
+    const origin=new THREE.Vector3().setFromMatrixPosition(cameraWorld);
+    const point=new THREE.Vector3(2*landmark.x-1,1-2*landmark.y,0.5).applyMatrix4(inverseProjection).applyMatrix4(cameraWorld);
+    return new THREE.Ray(origin,point.sub(origin).normalize());
+}
+function cameraPick(ray){
+    scene.updateMatrixWorld(true);raycaster.ray.copy(ray);
+    const hit=raycaster.intersectObjects(blocks,false)[0];
+    if (hit) return hit.object;
+    // Allow a small aiming error near the block's silhouette.
+    let best=null, distance=0.035;
+    for (const block of blocks) {
+        const center=block.getWorldPosition(new THREE.Vector3());
+        const d=ray.distanceToPoint(center);
+        if (d<distance && center.clone().sub(ray.origin).dot(ray.direction)>0) {distance=d;best=block;}
     }
-
-    if (isPinching && xrHandSelected) {
-        // Convert the tracked hand from world coordinates to the surface's local coordinates.
-        const local = blockRoot.worldToLocal(indexTip.clone());
-        xrHandSelected.position.x = THREE.MathUtils.clamp(local.x, -(currentArray.length-1)*AR_SPACING/2-AR_SPACING/2, (currentArray.length-1)*AR_SPACING/2+AR_SPACING/2);
-        // Keep the block resting on the physical surface during hand movement.
-        xrHandSelected.position.z = 0;
-    }
-
-    if (!isPinching && xrHandWasPinching && xrHandSelected) {
-        reorderArrayByBlockPositions();
-
-        xrHandSelected = null;
-        activeHand = null;
-
-        renderBlocks(currentArray);
-
-        setStatus('WebXR Hand Tracking: блок відпущено, масив оновлено');
-    }
-
-    xrHandWasPinching = isPinching;
+    return best;
+}
+function rayToSurface(ray,block){
+    blockRoot.updateMatrixWorld(true);
+    const inverse=blockRoot.matrixWorld.clone().invert();
+    const localRay=ray.clone().applyMatrix4(inverse);
+    const y=grab?grab.home.y:block.position.y;
+    // Intersect a horizontal plane through the grabbed block; if viewed
+    // edge-on, fall back to the vertical plane of the row.
+    const plane=Math.abs(localRay.direction.y)>.18?new THREE.Plane(new THREE.Vector3(0,1,0),-y):new THREE.Plane(new THREE.Vector3(0,0,1),0);
+    return localRay.intersectPlane(plane,new THREE.Vector3());
+}
+function onCameraHand(points,meta){
+    if(handMode!=='camera'||!canUseHands()||meta.generation!==ar.generation||performance.now()-meta.time>700)return;
+    if(!points){return;}
+    const a=points[4],b=points[8],w=points[0],middle=points[9];
+    if(!a||!b||!w||!middle)return;
+    const d=(p,q)=>Math.hypot((p.x-q.x)*meta.aspect,p.y-q.y);
+    const palm=d(w,middle);if(palm<.015)return;
+    const center={x:(a.x+b.x)/2,y:(a.y+b.y)/2};
+    const ray=cameraRay(center,meta);
+    updatePinch(d(a,b)/palm,.28,.48,()=>cameraPick(ray),block=>rayToSurface(ray,block));
 }
 
 // 11. AR controls and rendering
@@ -1436,7 +1453,8 @@ document.getElementById('btn-reset').addEventListener('click', () => {
 renderer.setAnimationLoop((time, frame) => {
     if (!renderer.xr.isPresenting || !frame) return;
     updateARSurface(frame);
-    updateXRHandInteraction();
+    updateXRHandInteraction(frame);
+    if (handMode !== 'native' && ar.placed && blockRoot.visible && !sortingBusy && !mlPreparing && cameraHands) cameraHands.update(frame, renderer.xr.getReferenceSpace(), ar.generation, time);
     renderer.render(scene, camera3D);
 });
 window.addEventListener('resize', () => {
