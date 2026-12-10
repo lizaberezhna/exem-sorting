@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { CameraHands } from './camera-hands.js?v=4';
+import { CameraHands } from './camera-hands.js?v=5';
 
 const tf = window.tf;
 
@@ -69,6 +69,14 @@ let cameraHands = null;
 let handMode = 'waiting';
 let handMessage = '';
 let lastHandSeen = 0;
+let cameraMisses = 0;
+let cameraOpenFrames = 0;
+let cameraNeedsOpen = false;
+let cameraWasLost = false;
+const handDebug = document.getElementById('hand-debug-status');
+const aimMarker = new THREE.Mesh(new THREE.SphereGeometry(0.007,12,8),new THREE.MeshBasicMaterial({color:0xffd54a,depthTest:false}));
+aimMarker.visible=false;aimMarker.renderOrder=10;blockRoot.add(aimMarker);
+function setHandDebug(text){if(handDebug.textContent!==text)handDebug.textContent=text;}
 let pinchDown = false;
 let grab = null;
 let nativeSource = null;
@@ -285,6 +293,7 @@ async function setupXRButtons() {
                         handMode = state === 'ready' ? 'camera' : 'unavailable';
                         handMessage = state === 'ready' ? 'Покажи руку камері. Зведи пальці над блоком.' : 'Жести камери недоступні: ' + reason;
                         if (state === 'error') cancelHandGrab();
+                        setHandDebug(state === 'ready' ? 'Камера готова. Очікуємо кадри.' : reason);
                     });
                     handMessage = 'Завантажуємо розпізнавання рук…';
                     cameraHands.init();
@@ -1059,6 +1068,7 @@ async function startSorting(algorithm) {
     }
 
     tappedIndex = null;
+    ar.generation++; cancelHandGrab();
     sortingBusy = true;
     isAnimating = true;
     refreshARControls();
@@ -1309,6 +1319,7 @@ function cancelHandGrab() {
         xrHandSelected.material.emissiveIntensity = 0;
     }
     grab = null; xrHandSelected = null; pinchDown = false; nativeSource = null; lastHandSeen = 0;
+    cameraMisses=0; cameraOpenFrames=0; cameraNeedsOpen=false; cameraWasLost=false; aimMarker.visible=false;
 }
 function startHandGrab(block, localPoint) {
     if (!block || !localPoint) return;
@@ -1367,7 +1378,7 @@ function updateXRHandInteraction(frame) {
     if(sources.length && handMode!=='native'){
         cancelHandGrab();cameraHands?.close();cameraHands=null;handMode='native';handMessage='WebXR: зведи пальці біля блока.';
     }
-    if(!canUseHands()){if(grab||pinchDown)cancelHandGrab();return;}
+    if(!canUseHands()){if(grab||pinchDown||lastHandSeen)cancelHandGrab();aimMarker.visible=false;return;}
     if(sources.length){
         const ref=renderer.xr.getReferenceSpace();
         const poses=sources.map(s=>nativeHandPose(frame,s,ref)).filter(Boolean);
@@ -1378,7 +1389,12 @@ function updateXRHandInteraction(frame) {
             if(!pinchDown)nativeSource=null;
         }
     }
-    if((grab||pinchDown)&&performance.now()-lastHandSeen>750){cancelHandGrab();refreshARControls();handMessage='Руку втрачено. Покажи її знову.';}
+    if(handMode==='native' && (grab||pinchDown)&&performance.now()-lastHandSeen>750){cancelHandGrab();refreshARControls();handMessage='Руку втрачено. Покажи її знову.';}
+    if(handMode==='camera' && lastHandSeen && performance.now()-lastHandSeen>1800){
+        const wasGrab=!!grab;
+        cancelHandGrab();cameraNeedsOpen=wasGrab;cameraWasLost=true;
+        refreshARControls();handMessage=wasGrab?'Руку втрачено. Блок повернуто. Покажи відкриту кисть.':'Покажи всю кисть камері.';
+    }
 }
 function cameraRay(landmark,meta){
     const cameraWorld=new THREE.Matrix4().fromArray(meta.world);
@@ -1411,15 +1427,57 @@ function rayToSurface(ray,block){
     return localRay.intersectPlane(plane,new THREE.Vector3());
 }
 function onCameraHand(points,meta){
-    if(handMode!=='camera'||!canUseHands()||meta.generation!==ar.generation||performance.now()-meta.time>700)return;
-    if(!points){return;}
-    const a=points[4],b=points[8],w=points[0],middle=points[9];
-    if(!a||!b||!w||!middle)return;
+    if(handMode!=='camera'||!canUseHands()||meta.generation!==ar.generation)return;
+    const age=performance.now()-meta.time;
+    if(age>1500){setHandDebug(`Повільний кадр: ${Math.round(age)} мс. Спробуй рухатися повільніше.`);return;}
+    const a=points?.[4],b=points?.[8],w=points?.[0],middle=points?.[9];
     const d=(p,q)=>Math.hypot((p.x-q.x)*meta.aspect,p.y-q.y);
-    const palm=d(w,middle);if(palm<.015)return;
+    const palm=a&&b&&w&&middle?Math.max(d(w,middle),points[5]&&points[17]?d(points[5],points[17]):0):0;
+    if(!Number.isFinite(palm)||palm<.015){
+        cameraMisses++;cameraOpenFrames=0;aimMarker.visible=false;
+        setHandDebug(`Руку не знайдено · ${Math.round(age)} мс · пропуски: ${cameraMisses}`);
+        if(cameraMisses>=2){
+            if(grab)cameraWasLost=true;
+            handMessage=grab?'Відновлюємо руку. Тримай пальці зведеними.':'Покажи всю кисть, включно із зап’ястям.';
+        }
+        return;
+    }
+    const ratio=d(a,b)/palm;
+    if(!Number.isFinite(ratio))return;
+    const recovering=cameraWasLost;
+    cameraMisses=0;lastHandSeen=performance.now();
     const center={x:(a.x+b.x)/2,y:(a.y+b.y)/2};
     const ray=cameraRay(center,meta);
-    updatePinch(d(a,b)/palm,.28,.48,()=>cameraPick(ray),block=>rayToSurface(ray,block));
+    const target=grab?xrHandSelected:cameraPick(ray);
+    const point=target?rayToSurface(ray,target):null;
+    // The dot is anchored to the physical row, not to the phone screen.
+    aimMarker.visible=!!point;
+    if(point){aimMarker.position.copy(point);aimMarker.position.y=(grab?grab.home.y:target.position.y)+.035;aimMarker.material.color.setHex(grab?0xbd7bff:0xffd54a);}
+    setHandDebug(`Руку знайдено · пінцет: ${ratio.toFixed(2)} · ${Math.round(age)} мс · ${target?'блок '+target.userData.value:'поза блоками'}`);
+    if(cameraNeedsOpen){
+        handMessage='Розведи пальці перед новим захопленням.';
+        if(ratio>.56){cameraNeedsOpen=false;cameraWasLost=false;}
+        return;
+    }
+    if(recovering && grab && ratio>.56){
+        // Never turn a tracking dropout into an accidental swap.
+        cancelHandGrab();cameraNeedsOpen=true;refreshARControls();handMessage='Захоплення скасовано. Повтори жест.';return;
+    }
+    cameraWasLost=false;
+    if(!grab){
+        pinchDown=false;cameraOpenFrames=0;
+        if(ratio<.36 && target && point){startHandGrab(target,point);pinchDown=!!grab;}
+        else handMessage=target?'Руку знайдено. Зведи пальці над блоком.':'Руку знайдено. Наведи пальці на блок.';
+        return;
+    }
+    // Two consecutive open observations avoid accidental release from jitter.
+    if(ratio>.56){
+        if(++cameraOpenFrames>=2){cameraOpenFrames=0;pinchDown=false;aimMarker.visible=false;releaseHandGrab();}
+        return;
+    }
+    cameraOpenFrames=0;
+    handMessage='Блок захоплено. Перемісти руку вздовж ряду.';
+    if(point)moveHandGrab(point);
 }
 
 // 11. AR controls and rendering
