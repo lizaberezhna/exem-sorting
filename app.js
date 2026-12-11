@@ -14,7 +14,7 @@ const ui = {
     xrStatus: document.getElementById('xr-status')
 };
 
-// 1. THREE.JS + WEBXR СЦЕНА
+//  THREE.JS + WEBXR СЦЕНА
 
 const scene = new THREE.Scene();
 scene.background = null;
@@ -39,8 +39,7 @@ renderer.xr.enabled = true;
 
 document.body.appendChild(renderer.domElement);
 
-// AR uses a real-world hit pose in the same local reference space as Three.js.
-// The group is never parented to the camera: sorting only changes its children.
+
 let activeXRMode = null;
 const blockRoot = new THREE.Group();
 scene.add(blockRoot);
@@ -55,7 +54,7 @@ const ring = new THREE.Mesh(new THREE.RingGeometry(0.075, 0.09, 40),
 ring.rotation.x = -Math.PI / 2;
 ring.position.y = 0.002;
 reticle.add(ring);
-// Only the small ring is shown during scanning; no virtual grid or floor.
+
 reticle.visible = false;
 scene.add(reticle);
 const up = new THREE.Vector3(0, 1, 0);
@@ -145,7 +144,7 @@ async function setupARSurface(session) {
     session.addEventListener('select', onARSelect);
     ar.referenceSpace = renderer.xr.getReferenceSpace();
     ar.resetHandler = () => {
-        // A discontinuous tracking reset invalidates an unanchored world pose.
+       
         if (ar.placed && !ar.anchor) {
             isAnimating = false;
             cancelHandGrab();
@@ -234,8 +233,7 @@ function updateARSurface(frame) {
         setARHint('Блоки на поверхні');
         ui.xrStatus.textContent = 'локальні координати кімнати';
         setStatus('Зведи великий і вказівний пальці над блоком, перемісти та розведи пальці.');
-        // Optional native anchor: use it only if the XR runtime supports anchors.
-        // Its pose may be refined by tracking; keep the initial orientation offset.
+        
         if (typeof hit.createAnchor === 'function') {
             const generation = ar.generation;
             const session = ar.session;
@@ -341,7 +339,7 @@ renderer.xr.addEventListener('sessionend', () => {
     launchMessage.textContent = 'AR-сесію завершено. Можна запустити знову.';
 });
 
-// 4. ЗМІННІ ПРОЄКТУ
+// ЗМІННІ ПРОЄКТУ
 
 let currentArray = [7, 3, 8, 1, 6];
 let blocks = [];
@@ -358,7 +356,7 @@ let sortingBusy = false;
 let xrSelected = null;
 let xrSelectedController = null;
 
-// 5. ML: АДАПТИВНИЙ ВИБІР АЛГОРИТМУ
+// ML: АДАПТИВНИЙ ВИБІР АЛГОРИТМУ
 
 class SortingML {
     constructor() {
@@ -459,8 +457,7 @@ class SortingML {
         };
     }
 
-    // Estimate the animation cost by simulating the same four algorithms.
-    // The weights are the milliseconds of explicit pauses in their visualizations.
+
     costs(array) {
         const bubble = [...array];
         let b = 0;
@@ -629,7 +626,7 @@ class SortingML {
     }
 }
 
-// 6. 3D-БЛОКИ
+//  3D-БЛОКИ
 
 function createTextTexture(value) {
     const canvas = document.createElement('canvas');
@@ -762,7 +759,7 @@ function renderBlocks(array, options = {}) {
     });
 }
 
-// 7. ДОПОМІЖНІ ФУНКЦІЇ
+// ДОПОМІЖНІ ФУНКЦІЇ
 
 function setStatus(text) {
     ui.status.textContent = text;
